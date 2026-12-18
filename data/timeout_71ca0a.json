@@ -1,0 +1,87 @@
+{
+  "full": [
+    28000,
+    25980,
+    -111504,
+    -142448
+  ],
+  "input": {
+    "contract": {
+      "deadline": 5,
+      "idempotent": false,
+      "retry_ticks": 1,
+      "strong_cost": 2,
+      "strong_ticks": 1
+    },
+    "history": [
+      {
+        "action": "create_job",
+        "at": 0,
+        "observation": "TIMEOUT"
+      }
+    ],
+    "original_history": [
+      [
+        "no_effect",
+        0,
+        0,
+        10,
+        7
+      ],
+      [
+        "no_effect",
+        2,
+        0,
+        31,
+        13
+      ],
+      [
+        "no_effect",
+        4,
+        0,
+        19,
+        42
+      ],
+      [
+        "applied",
+        0,
+        0,
+        22,
+        20
+      ],
+      [
+        "applied",
+        4,
+        1,
+        10,
+        14
+      ],
+      [
+        "applied",
+        8,
+        1,
+        10,
+        14
+      ]
+    ],
+    "remaining_budget": 3,
+    "remaining_ticks": 5,
+    "retry_history": [
+      [
+        1,
+        103
+      ],
+      [
+        3,
+        99
+      ]
+    ]
+  },
+  "mass": 42824,
+  "restricted": [
+    25898,
+    25898,
+    -85648,
+    -195940
+  ]
+}

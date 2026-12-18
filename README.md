@@ -20,6 +20,12 @@ python -B -X utf8 reproduce.py
 
 If you downloaded the ZIP, open its extracted directory and start with the first Python command. [demo.py](demo.py) uses the standard library. [reproduce.py](reproduce.py) uses NumPy. Both commands run offline once dependencies are installed and print their results to standard output. Tested with Python 3.10.6 and NumPy 1.23.4.
 
+## GPU training configuration
+
+The archived 4B experiment ran on one RTX 4090 D using Qwen3-4B-Instruct-2507 and a LoRA adapter initialized from D30 step 400. The [GPU training configuration](online-4b.md) records the frozen baseline, continued supervised fine-tuning, and the arm that added an online policy gradient.
+
+The CPU commands above reproduce the reported replay totals from archived outcomes. To rerun the GPU training experiment, the original training code, D30 adapter, and training inputs are required. These artifacts are held in the project archive.
+
 ## Results and coverage
 
 See the [CPU output](RESULTS.md) for the replay trace, pairing checks, and all five policies in Table 3.
@@ -38,4 +44,3 @@ The replay uses a three-point budget and a five-tick deadline. The weak query at
 
 - [recovery/](recovery/) contains the simulator, authorization and scoring rules, the public-information teacher, the paired ridge objectives, and the two planners used in the demo.
 - [data/](data/) contains projected numeric results from the synthetic development experiments, one report example, reference values, and [input hashes](data/manifest.json). Tabulated families use package-local indices. The NumPy archive contains T and S scores only.
-- [Archived 4B configuration](online-4b.md) describes the run behind the frozen 4B outcomes. The CPU package replays a simulator case and recalculates the listed results from archived predictions and outcome totals. Fresh ridge fitting and 4B retraining require the original training inputs.

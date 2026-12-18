@@ -13,4 +13,4 @@ This record describes the E56 training comparison that produced the archived 4B 
 | Stop conditions | The run required preflight reward separation and a nonzero policy gradient. Nonfinite values, insufficient compute resources, a recomputation error above 0.02 nat per token or 0.05 nat in absolute signed sum per reply, or eight consecutive zero-gradient batches halted the run. |
 | Recorded run | One RTX 4090 D, PyTorch `2.12.1+cu130`, Transformers `4.51.3`, PEFT `0.15.2`. Each trained arm used 512 sampled trajectories. The archived diagnostics recorded unequal rewards in 60 of 256 R pairs and nonzero policy gradients in 27 of 32 updates. |
 
-Full retraining requires the original checkpoint and training inputs together with the archived GPU runtime. For the policy comparison, the CPU package includes frozen outcomes and integer world-weight totals.
+To rerun the comparison from D30, use the published training entry point with the original checkpoint, tokenizer and training inputs. [Run on GPU](README.md#run-on-gpu)

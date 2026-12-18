@@ -20,11 +20,50 @@ python -B -X utf8 reproduce.py
 
 If you downloaded the ZIP, open its extracted directory and start with the first Python command. [demo.py](demo.py) uses the standard library. [reproduce.py](reproduce.py) uses NumPy. Both commands run offline once dependencies are installed and print their results to standard output. Tested with Python 3.10.6 and NumPy 1.23.4.
 
-## GPU training configuration
+## Run on GPU
 
-The archived 4B experiment ran on one RTX 4090 D using Qwen3-4B-Instruct-2507 and a LoRA adapter initialized from D30 step 400. The [GPU training configuration](online-4b.md) records the frozen baseline, continued supervised fine-tuning, and the arm that added an online policy gradient.
+The [training code](gpu_training/) runs offline with one BF16-capable NVIDIA GPU. The archived 4B run used an RTX 4090 D with 21 GiB or more free at startup. Use Python 3.10 or later and install the archived CUDA build in a fresh environment. [PyTorch wheel instructions](https://pytorch.org/get-started/previous-versions/)
 
-The CPU commands above reproduce the reported replay totals from archived outcomes. To rerun the GPU training experiment, the original training code, D30 adapter, and training inputs are required. These artifacts are held in the project archive.
+~~~bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cu130
+python -m pip install -r requirements-gpu.txt
+export CUDA_VISIBLE_DEVICES=0
+~~~
+
+For the historical comparison, supply the following files locally. Keep the input and output directories outside the checkout.
+
+| Argument | Required local input |
+| --- | --- |
+| `--base` | The [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) directory with its model config, safetensors shard index and weights. |
+| `--tokenizer` | The original matching `tokenizer.json`. |
+| `--adapter` | The FP32 D30 step-400 LoRA `adapter_model.safetensors`. |
+| `--data` | The original E56 `data.json` with the training, probe and development diagnostic panels. |
+
+Use a new output directory for each stage. Run the comparison after the probe reports a passing gate.
+
+~~~bash
+BASE=/path/to/Qwen3-4B-Instruct-2507
+TOKENIZER="$BASE/tokenizer.json"
+ADAPTER=/path/to/d30/adapter_model.safetensors
+DATA=/path/to/e56/data.json
+RUN="$HOME/air5050-runs/online4"
+
+python -m gpu_training validate --data "$DATA" --tokenizer "$TOKENIZER"
+python -m gpu_training probe --base "$BASE" --tokenizer "$TOKENIZER" \
+  --adapter "$ADAPTER" --data "$DATA" --out "$RUN/probe"
+python -m gpu_training compare --base "$BASE" --tokenizer "$TOKENIZER" \
+  --adapter "$ADAPTER" --data "$DATA" --probe "$RUN/probe" --out "$RUN/compare"
+~~~
+
+The public smoke test creates its own tiny model, tokenizer and synthetic inputs. It can run on CPU after installing a CPU PyTorch wheel and the same training dependencies.
+
+~~~bash
+python -m gpu_training smoke --out ../air5050-smoke
+~~~
+
+See the [input schema, outputs and checks](gpu_training/README.md) and [archived 4B configuration](online-4b.md). The original training inputs, model weights, D30 adapter and reserve data remain outside the release.
 
 ## Results and coverage
 

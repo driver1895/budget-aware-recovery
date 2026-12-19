@@ -28,6 +28,8 @@ def base_files(path):
         names.add("generation_config.json")
     index = path / "model.safetensors.index.json"
     if index.is_file():
+        require(not (path / "model.safetensors").exists(),
+                "Both single-file and sharded weights exist. Use a directory with one checkpoint layout.")
         shards = set(read_json(index)["weight_map"].values())
         require(bool(shards) and all(name.endswith(".safetensors") and
                 "/" not in name and "\\" not in name and ":" not in name for name in shards),

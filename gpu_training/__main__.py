@@ -8,7 +8,8 @@ import os
 from pathlib import Path
 import time
 
-from .inputs import file_sha256, read_json, require, validate_dataset, write_json
+from .inputs import file_sha256, require, validate_dataset, write_json
+from .probe import probe_receipt, verify_probe
 
 
 def settings():
@@ -85,18 +86,14 @@ def main():
     if args.command == "probe":
         args.out.mkdir(parents=True, exist_ok=False)
         write_json(args.out / "inputs.json", identity)
-        result = run_arm(data, "probe", args.out / "probe", tokenizer, device, deadline, **common)
+        run_arm(data, "probe", args.out / "probe", tokenizer, device, deadline, **common)
+        result = probe_receipt(args.out, identity, data)
         write_json(args.out / "probe_receipt.json", result)
         print(result["gate"])
         if not result["gate"]["passed"]:
             raise SystemExit("Probe gate did not pass. The comparison requires a passing probe.")
     else:
-        receipt = read_json(args.probe / "probe_receipt.json")
-        require(receipt["arm"] == "probe" and receipt["steps"] == 8 and
-                receipt["gate"]["passed"] and receipt["end"] == receipt["start"],
-                "No passing probe on the starting adapter")
-        require(identity == read_json(args.probe / "inputs.json"),
-                "Probe and comparison differ in inputs, runtime, device or source files")
+        receipt = verify_probe(args.probe, identity, data)
         args.out.mkdir(parents=True, exist_ok=False)
         write_json(args.out / "inputs.json", identity)
         run_comparison(data, args.out, tokenizer, device, deadline, initial=receipt["start"], **common)

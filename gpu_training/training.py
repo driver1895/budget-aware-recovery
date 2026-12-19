@@ -12,6 +12,7 @@ from recovery.records import compact, digest, restore
 
 from .experiment import current, evaluate, mark, outside, simulate
 from .inputs import read_json, require, write_json
+from .probe import probe_gate
 from .policy import CAP, SEED, Policy, adapter_digest, adapter_params, build_model, save_adapter
 
 LEARNING_RATE = 5e-6
@@ -38,15 +39,6 @@ def rollout(policy, row, split, batch, slot, replicate):
     result = simulate(start, teacher.prior[index][0], choose)
     reward = mark(result, any(turn["outside"] for turn in turns))
     return dict(fid=row["fid"], world=index, slot=slot, rep=replicate, turns=turns, result=result, r=reward)
-
-
-def probe_gate(logs):
-    winning_families = {family for log in logs for family in log["wins"]}
-    active = sum(log["active"] for log in logs)
-    premature = sum(log["quit_wins"] for log in logs)
-    return dict(families=len(winning_families), active=active, quit_wins=premature,
-                passed=len(logs) == 8 and len(winning_families) >= 2 and
-                any(log["pg_norm"] > 0 for log in logs) and 2 * premature <= active)
 
 
 def policy_gradient(policy, params, episodes):

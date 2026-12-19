@@ -13,7 +13,7 @@ This repository contains the recovery simulator, exact planners, paired ridge im
 | Goal | Start here | What it needs |
 | --- | --- | --- |
 | Walk through a single write timeout | [Run on CPU](#run-on-cpu) with `demo.py` | Python standard library |
-| Check the reported pairing and planning numbers | [Run on CPU](#run-on-cpu) with `reproduce.py` | NumPy and the included numeric evidence |
+| Check Tables 1–3, the pairing analysis, and Figure 3 | [Run on CPU](#run-on-cpu) with `reproduce.py` | NumPy and the included numeric evidence |
 | Exercise the training code with a tiny model | [Synthetic training smoke test](#synthetic-training-smoke-test) | PyTorch and the training dependencies |
 | Rerun the full 4B comparison from D30 | [Run on GPU](#run-on-gpu) | A BF16-capable GPU and four local inputs |
 
@@ -27,6 +27,8 @@ The agent sees the public contract, tool replies, remaining time and remaining b
 
 ### Selected findings
 
+**First-action budget value.** With a common budget-aware teacher from the second decision onward, choosing the first action separately at each budget raised expected T from 67.23% to 68.49% across 800 prefixes. Of those, 457 had a strictly positive gain. Only 240 lacked an action within 0.05 of optimal T at all three budgets. The 437 selected pairs in Table 1B use a different denominator.
+
 **Budget pairing.** On the exact-label panel of 128 families, the paired arm P reduced the mean absolute cross-budget error in the S gap from 0.03666 (itemwise I) and 0.02988 (swapped pairs X) to 0.02573. All three arms tied on T and S at each of the 384 starts. With shared world draws, P gained 0.0276 and 0.0538 percentage points in S over I and X, respectively. Both fell below the study's margin of 0.10 percentage points.
 
 **Protected planning.** Across 96 synthetic development starts, strong-query interception raised S from 41.033% to 58.183% and maintained or improved both expected outcomes at every start. Mean reporting time rose from 4.344 to 4.873 ticks. The takeover test uses separate upper bounds for T and S under the proposed first action. A single replacement plan must meet both, with at least one strict improvement. The guarantee concerns expected outcomes under the correct conditional service model.
@@ -39,7 +41,9 @@ The agent sees the public contract, tool replies, remaining time and remaining b
 | S · Continued supervised training | 51.986 | 40.774 |
 | R · Supervised training plus online policy gradient | 54.014 | 41.033 |
 
-The pairing and planner tables are rebuilt by `reproduce.py`. The 4B values above come from the archived responses replayed for the release checks. [CPU reproduction output](RESULTS.md) · [4B evaluation checks](gpu_training/README.md#verified-scope)
+R gained 0.26 percentage points in evidence-backed completion over continued supervision (paired 95% interval −3.23 to +3.70). Against the frozen checkpoint it lost 1.18 points. R failed the prespecified improvement criteria. The comparison tests adding a reward gradient. It leaves the effect of a 4B pairing loss unresolved.
+
+The CPU entry point recovers all three 4B rows from archived weighted start totals. [CPU reproduction output](RESULTS.md) · [4B evaluation checks](gpu_training/README.md#verified-scope)
 
 ## Run on CPU
 
@@ -51,6 +55,7 @@ cd budget-aware-recovery
 python -B -X utf8 demo.py
 python -m pip install -r requirements.txt
 python -B -X utf8 reproduce.py
+python -B -X utf8 -m unittest discover -s tests -p "test_cpu*.py"
 ~~~
 
 ### Read the timeout replay
@@ -66,7 +71,9 @@ The demo replays the plans across all 24 weighted worlds in this example. It che
 
 ### Read the table recomputation
 
-[reproduce.py](reproduce.py) uses NumPy. It verifies 17 input hashes, rebuilds the pairing estimates and confidence intervals, and recomputes Table 3 from weighted start outcomes. It compares the recomputed values against the included references. Both CPU commands print to the terminal and run offline once dependencies are available. The release was checked with Python 3.10.6 and NumPy 1.23.4. [Expected CPU output](RESULTS.md)
+[reproduce.py](reproduce.py) verifies 21 input hashes and compares each estimate with the included references. The [table calculations](report_tables.py) work from projected first-action outcomes, fixed-input results and weighted starts. For Table 1B they reconstruct which pairs qualify and score the archived choices. Table 2A separates the original pilot switch counts from the corrected FP32 reload. For Table 2B the program averages budgets within each family before drawing 5,000 paired family resamples (seed 505057). It checks every R start against the raw policy in Table 3. Figure 3 keeps the three budgets separate.
+
+These commands run offline once NumPy is available. The CPU workflow was checked with Python 3.10.6 and NumPy 1.23.4. [Expected CPU output](RESULTS.md)
 
 ## Synthetic training smoke test
 
@@ -77,7 +84,7 @@ Install a CPU PyTorch wheel and the training dependencies. Use a fresh output di
 ~~~console
 python -m pip install -r requirements-gpu.txt
 python -m gpu_training smoke --out ../air5050-smoke
-python -m unittest discover -s tests -p "test_gpu_training.py"
+python -B -X utf8 -m unittest discover -s tests
 ~~~
 
 A completed run prints `Synthetic smoke passed`. Its top-level `smoke.json` summarizes the probe and the B, S and R arms. For a tiny CUDA check, use the CUDA setup below and add `--device cuda` with a fresh output path. The synthetic probe can have tied rewards. The separate gradient tests check the nonzero update case. [Test source](tests/test_gpu_training.py)
@@ -99,7 +106,7 @@ python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 
 ### 2. Supply the local inputs
 
-The four arguments below refer to files already on the machine. The runner uses local safetensors. The archived training inputs, all model weights and the reserve panel remain outside the release.
+The four arguments below refer to files already on the machine. The runner uses local safetensors. Keep a single checkpoint layout in the base directory. The archived training inputs, all model weights and the reserve panel remain outside the release.
 
 | Argument | What to provide | What it is used for |
 | --- | --- | --- |
@@ -126,7 +133,7 @@ python -m gpu_training probe --base "$BASE" --tokenizer "$TOKENIZER" \
   --adapter "$ADAPTER" --data "$DATA" --out "$RUN/probe"
 ~~~
 
-The probe keeps the starting adapter frozen. Within each pair it samples two rollouts in the same simulated world and checks for reward differences and a nonzero policy gradient. Proceed when `probe_receipt.json` records a passing gate. The comparison checks the receipt, input hashes, runtime and source fingerprints before starting the three arms.
+The probe keeps the starting adapter frozen. Within each pair it samples two rollouts in the same simulated world and checks for reward differences and a nonzero policy gradient. Proceed when `probe_receipt.json` records a passing gate. Keep the entire probe output directory. Before starting the three arms, the comparison checks the input, runtime and source fingerprints and recomputes the gate from all eight batch summaries. Receipts from earlier code versions will fail these checks.
 
 ~~~bash
 python -m gpu_training compare --base "$BASE" --tokenizer "$TOKENIZER" \
@@ -162,13 +169,25 @@ Output paths below are relative to the value of `RUN` in the example.
 
 | Report reference | Public check | Included evidence |
 | --- | --- | --- |
+| §3 and Table 1 | Recalculate the value of conditioning the first decision on budget at 800 prefixes. Identify strict reversals, filter by disjoint near-optimal sets and count joint hits. | [First-action outcome masses and archived choices](data/e22_actions.csv) |
 | §4 and Figure 2a | Family-averaged cross-budget S-gap error and T, S and fee across 384 starts | [Errors](data/e58_errors.csv) and [starts](data/e58_starts.csv) |
 | §4 and Figure 2b | Reapply the decision gates at 512 fixed-fork histories and 478 triggers from 512 archived 4B traces | [Projected decisions](data/decisions.csv) |
 | §4, Figure 2c and Appendix C | Recalculate six contrasts and simultaneous 95% intervals using 20,000 family bootstrap draws, seed 505073 and Bonferroni correction | [Outcome arrays](data/bootstrap.npz) |
+| §5 and Table 2A | Count training families, joint hits, immediate retries and out-of-time actions | [Exposure and duration histograms, grouped hit flags and retry counts](data/supervised.json) |
+| §5, Table 2B and Figure 3 | Rebuild the three greedy 4B estimates, paired intervals and differences by budget. Compare R with the raw planner baseline at all 96 starts. | [B, S and R weighted start totals](data/e56_starts.csv) |
 | §6 and Figure 4 | Replay the write-timeout example and compare the fixed-receipt event solver with the tick-wise solver | [Example](data/timeout_71ca0a.json) |
 | §6 and Table 3 | Reaggregate T, S, unresolved rate, mean fee, mean and P95 reporting time, and per-start effects | [Weighted start totals](data/e66_starts.csv) |
 
-These are selected synthetic development analyses. The public CPU paths cover simulator replay and table recomputation. The full 4B rerun requires the local inputs listed above. The release checks cover input validation, frozen-response evaluation, the synthetic CPU training run and six training tests. The archived GPU results describe one run on the development panel. The reserve panel and deployment performance are outside this scope.
+These are selected synthetic development analyses. The CPU package includes one complete simulator example and numeric evidence for the listed comparisons. It omits the original training prompts, per-world responses and model weights. The 4B results describe one training seed. The reserve panel and deployment performance are outside this scope.
+
+Family numbers are local to each panel. The 4B and planning panels share the same 32 family numbers. In the first-action file each action column counts weighted true completions out of `mass` under teacher continuation. In the 4B file the completion and unresolved columns use the same denominator. The last two columns count individual paths out of 24 before weighting.
+
+### How to read Table 2A
+
+- `family_exposure` lists examples per family and the number of such families. Each arm totals 352 examples. The original pilot switch scores retain uncertainty from loading multiple adapters.
+- `pilot_switch` and `d30` contain per-input hit flags grouped in pairs or quartets. A group counts only if every flag is one. The archived D30 switch, stable and shifted-count groups all have singleton near-optimal sets.
+- `unique_retry` describes the corrected reload. Rows give the idempotence flag, three retry flags (ordinary, repetition, pairing) and frequency. Of 64 inputs with retry as the sole near-optimal action, 48 required proof of non-execution and 16 had idempotent protection. Table 2A uses the 48 non-idempotent cases.
+- `deadlines` lists remaining ticks, minimum action durations for D26 and D30, and frequency. An action is out of time if its duration exceeds the remaining ticks. The 498 fixed inputs exclude separately recorded closed-loop failures.
 
 ## Repository layout
 
@@ -177,6 +196,6 @@ These are selected synthetic development analyses. The public CPU paths cover si
 | [recovery/](recovery/) | Simulator, authorization and scoring rules, public teacher, ridge objectives and planners |
 | [gpu_training/](gpu_training/) | Input validation, model and adapter handling, matched training, probe and evaluation |
 | [data/](data/) | Projected numeric evidence, local family indices, the synthetic example and [input hashes](data/manifest.json) |
-| [tests/](tests/) | Probe and policy-gradient checks |
+| [tests/](tests/) | Recovery, table, panel, probe and policy-gradient checks |
 | [RESULTS.md](RESULTS.md) | CPU replay trace and recomputed results |
 | [online-4b.md](online-4b.md) | Archived 4B experiment settings |

@@ -10,6 +10,9 @@ from statistics import mean
 
 import numpy as np
 
+from report_tables import (budget_value, online_results, print_benchmark, print_online,
+                           print_supervised, supervised_results)
+
 
 PACKAGE = Path(__file__).resolve().parent
 DATA = PACKAGE / "data"
@@ -53,6 +56,16 @@ def rows(name):
 
 def verify_payloads():
     payloads = load("manifest.json")["payload_sha256"]
+    required = {f"data/{name}" for name in (
+        "bootstrap.npz", "decisions.csv", "e22_actions.csv", "e56_starts.csv", "e58_errors.csv",
+        "e58_starts.csv", "e66_starts.csv", "reference.json", "report_reference.json", "supervised.json",
+        "timeout_71ca0a.json",
+    )}
+    required.update(f"recovery/{name}.py" for name in (
+        "__init__", "environment", "event_planner", "paired_ridge", "protocol", "records", "scoring",
+        "search", "teacher", "tick_planner",
+    ))
+    require(payloads.keys() == required, "The manifest must cover all expected inputs")
     for name, expected in payloads.items():
         require(sha256((PACKAGE / name).read_bytes()).hexdigest() == expected, f"Hash mismatch: {name}")
     return len(payloads)
@@ -200,12 +213,17 @@ def planning(reference):
 def main():
     verified = verify_payloads()
     references = load("reference.json")
+    report = load("report_reference.json")
+    benchmark = budget_value(rows("e22_actions.csv"), report["benchmark"])
+    fixed = supervised_results(load("supervised.json"), report["supervised"])
+    online = online_results(rows("e56_starts.csv"), report["online"], rows("e66_starts.csv"))
     ref = references["pairing"]
     exact, ties = exact_pairing(ref)
     decisions = decision_boundaries(ref["boundary"], exact)
     contrasts = paired_bootstrap(ref["bootstrap"])
     policies = planning(references["planning"])
 
+    print_benchmark(*benchmark)
     print("## Section 4 · Pairing\n")
     print(f"The 128-family analysis has 636 matched histories and 384 starts. I, X and P tie on S and T at {ties}/384 starts.\n")
     print("| Arm | Cross-budget S-gap MAE | S (%) | T (%) | Mean fee |")
@@ -228,6 +246,8 @@ def main():
     print("\nIntervals use 20,000 fixed-seed family bootstrap draws with a six-contrast Bonferroni correction. "
           "The prespecified S margin is +0.10 percentage points.")
 
+    print_supervised(*fixed)
+    print_online(*online)
     print("\n## Section 6 · Table 3\n")
     print("All policies share 96 equally weighted starts and 2,304 weighted paths per policy.\n")
     print("| Policy | T (%) | S (%) | Unresolved (%) | Mean fee | Mean report tick | P95 tick |")

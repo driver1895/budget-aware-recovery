@@ -1,12 +1,12 @@
 """Public prompt format and validation of caller-supplied experiment inputs."""
 
-from collections import Counter
+from itertools import combinations
 from hashlib import sha256
 import json
 
 from recovery.environment import Event
 from recovery.protocol import ACTIONS, COMMON, issue, parse
-from recovery.records import compact, digest, restore
+from recovery.records import TASKS, compact, digest, restore
 
 FIELDS = {"contract", "task", "remaining_budget", "remaining_ticks", "history",
           "original_history", "retry_history"}
@@ -78,6 +78,113 @@ def aligned_tokens(tokenizer, row, context):
     return head, target
 
 
+def pair_kind(left, right):
+    if len(left) == len(right) == 1:
+        return "stable" if left == right else "switch"
+    return "overlap" if left & right else "disjoint_multi"
+
+
+def check_evidence(views, keys, band):
+    """The same retry ACK has different implications after PENDING and NOT_EXECUTED."""
+    for index, key in enumerate(keys):
+        view = views[key]
+        contract = view.contract
+        observation = "PENDING" if index < 2 else "NOT_EXECUTED"
+        history = (INITIAL_EVENT, Event(contract.strong_ticks, "strong", observation))
+        if index % 2:
+            history += (Event(contract.strong_ticks + contract.retry_ticks, "retry", "ACK"),)
+        require(view.history == history and view.budget == band * contract.strong_cost,
+                f"Input {key} differs from the expected evidence contrast")
+
+
+def check_budget_group(group, rows, views):
+    from .experiment import budgets
+
+    keys = group["budget"]
+    expected = set()
+    for stage, triad in (("initial", keys[:3]), ("waited", keys[3:])):
+        history = (INITIAL_EVENT,)
+        if stage == "waited":
+            history += (Event(1, "wait", "WAITED"),)
+        require(all(views[k].history == history for k in triad) and
+                tuple(views[k].budget for k in triad) == budgets(views[triad[0]].contract),
+                f"Incorrect {stage} budget order or history")
+        for left, right in combinations(triad, 2):
+            kind = pair_kind(set(rows[left]["near"]), set(rows[right]["near"]))
+            expected.add((left, right, kind, stage))
+    pairs = group["pairs"]
+    require(len(pairs) == len(expected) and
+            all(isinstance(pair, list) and len(pair) == 4 and all(isinstance(x, str) for x in pair)
+                for pair in pairs) and {tuple(pair) for pair in pairs} == expected,
+            "Evaluation pairs differ from the six within-stage teacher comparisons")
+
+
+def check_panels(data, views):
+    from .experiment import budgets
+
+    rows = data["inputs"]
+    used = set()
+    families = {}
+    for split in ("train", "probe"):
+        split_families = set()
+        for index, batch in enumerate(data[split]):
+            roots, anchors = batch["roots"], batch["anchors"]
+            require(set(batch) == {"roots", "anchors"} and len(roots) == len(set(roots)) == 8 and
+                    len(anchors) == len(set(anchors)) == 12 and anchors[:8] == roots and
+                    set(anchors) <= rows.keys() and not (set(anchors) & used),
+                    f"{split} has missing or repeated batch inputs")
+            for position in range(4):
+                left, right = roots[2 * position:2 * position + 2]
+                fid = rows[left]["fid"]
+                bands = budgets(views[left].contract)
+                # The LM, LH, MH schedule restarts at the beginning of each panel.
+                scheduled = ((0, 1), (0, 2), (1, 2))[(4 * index + position) % 3]
+                require(fid == rows[right]["fid"] and fid not in split_families and
+                        all(views[k].history == (INITIAL_EVENT,) for k in (left, right)) and
+                        (views[left].budget, views[right].budget) == tuple(bands[i] for i in scheduled),
+                        f"Unexpected {split} family or budget assignment at batch {index}")
+                split_families.add(fid)
+            require(all(rows[k]["fid"] == rows[roots[0]]["fid"] for k in anchors[8:]),
+                    f"Unexpected {split} evidence family")
+            check_evidence(views, anchors[8:], index % 2)
+            used.update(anchors)
+        families[split] = split_families
+
+    families["evaluation"] = set()
+    for group in data["evaluation"]:
+        keys = group["budget"] + group["evidence"]
+        family = group["fid"]
+        require(set(group) == {"fid", "budget", "evidence", "pairs"} and
+                family not in families["evaluation"] and len(set(keys)) == 14 and
+                len(group["budget"]) == 6 and len(group["evidence"]) == 8 and
+                set(keys) <= rows.keys() and not (set(keys) & used) and
+                all(rows[k]["fid"] == family for k in keys),
+                "Evaluation has missing, repeated or misassigned inputs")
+        check_budget_group(group, rows, views)
+        check_evidence(views, group["evidence"][:4], 0)
+        check_evidence(views, group["evidence"][4:], 1)
+        families["evaluation"].add(family)
+        used.update(keys)
+
+    require(used == rows.keys() and len(set.union(*families.values())) == 192,
+            "Inputs or family splits overlap or are incomplete")
+    return {split: len(keys) for split, keys in families.items()}
+
+
+def check_families(rows):
+    """Bind each ID to one public context and each service table to just one ID."""
+    contexts, owners, states = {}, {}, set()
+    for key, row in rows.items():
+        public, fid = row["x"], row["fid"]
+        context = digest([public[field] for field in ("task", "contract", "original_history", "retry_history")])
+        require(contexts.setdefault(fid, context) == context, f"Public context changed within family at {key}")
+        # Reordering the rows of a count table cannot create an independent family.
+        table = digest([sorted(public["original_history"]), sorted(public["retry_history"])])
+        require(owners.setdefault(table, fid) == fid, f"Service statistics reused across families at {key}")
+        require(row["key"] not in states, f"Repeated public input at {key}")
+        states.add(row["key"])
+
+
 def validate_dataset(data, tokenizer, context=1024, cap=96):
     """Validate the archived E56 layout without loading a model or a GPU."""
     from .experiment import full_choice
@@ -91,62 +198,29 @@ def validate_dataset(data, tokenizer, context=1024, cap=96):
     views = {}
     for key, row in rows.items():
         require(set(row) == {"answer", "fid", "key", "near", "prompt", "x", "y"} and
-                isinstance(row["fid"], str) and bool(row["fid"]), f"Input {key} has an invalid record")
+                isinstance(row["fid"], str) and bool(row["fid"]) and
+                isinstance(row["near"], list) and all(a in ACTIONS for a in row["near"]) and
+                len(row["near"]) == len(set(row["near"])), f"Input {key} has an invalid record")
         public = row["x"]
         require(set(public) == FIELDS and set(public["contract"]) == CONTRACT_FIELDS and
-                isinstance(public["task"], str) and public["history"] and
-                all(set(e) == EVENT_FIELDS for e in public["history"]),
+                public["task"] in TASKS.values() and public["history"] and
+                all(type(public[k]) is int for k in ("remaining_ticks", "remaining_budget")) and
+                all(set(e) == EVENT_FIELDS and type(e["at"]) is int for e in public["history"]),
                 f"Input {key} is outside the public prompt schema")
         require(digest(public) == row["key"], f"Input {key} differs from its hash")
         teacher, view = restore(public)
         require(view.history[0] == INITIAL_EVENT and not view.contract.idempotent and
-                view.remaining >= 0 and len(teacher.prior) == 24 and
+                view.remaining >= 0 and len(teacher.prior) == len({w for w, _ in teacher.prior}) == 24 and
                 row["y"] in view.actions() and not issue(view, row["y"]),
                 f"Input {key} has an unexpected contract, prior or target")
-        choice = full_choice(public, 0.05)
+        views[key] = view
+
+    check_families(rows)
+    panels = check_panels(data, views)
+    for key, row in rows.items():
+        choice = full_choice(row["x"], 0.05)
         require(row["y"] == choice["action"] and set(row["near"]) == set(choice["safe_near"]),
                 f"Input {key} label differs from the public teacher")
         head, _ = aligned_tokens(tokenizer, row, context)
         require(len(head) + cap <= context, f"Input {key} leaves too little generation context")
-        views[key] = view
-
-    used = set()
-    families = {}
-    for split in ("train", "probe"):
-        split_families = set()
-        for batch in data[split]:
-            roots, anchors = batch["roots"], batch["anchors"]
-            require(set(batch) == {"roots", "anchors"} and len(roots) == len(set(roots)) == 8 and
-                    len(anchors) == len(set(anchors)) == 12 and anchors[:8] == roots and
-                    set(anchors) <= rows.keys() and not (set(anchors) & used),
-                    f"{split} has missing or repeated batch inputs")
-            counts = Counter(rows[key]["fid"] for key in roots)
-            require(sorted(counts.values()) == [2] * 4 and not (counts.keys() & split_families) and
-                    all(views[key].history == (INITIAL_EVENT,) for key in roots) and
-                    all(rows[key]["fid"] == rows[roots[0]]["fid"] for key in anchors[8:]),
-                    f"{split} has an unexpected family or root assignment")
-            split_families.update(counts)
-            used.update(anchors)
-        families[split] = split_families
-
-    families["evaluation"] = set()
-    for group in data["evaluation"]:
-        keys = group["budget"] + group["evidence"]
-        family = group["fid"]
-        require(set(group) == {"fid", "budget", "evidence", "pairs"} and
-                family not in families["evaluation"] and len(set(keys)) == 14 and
-                len(group["budget"]) == 6 and len(group["evidence"]) == 8 and
-                len(group["pairs"]) == 6 and set(keys) <= rows.keys() and not (set(keys) & used),
-                "Evaluation has missing or repeated inputs")
-        require(all(rows[key]["fid"] == family for key in keys) and
-                all(views[key].history == (INITIAL_EVENT,) for key in group["budget"][:3]) and
-                all(left != right and left in group["budget"] and right in group["budget"] and
-                    kind in {"switch", "stable", "overlap", "disjoint_multi"} and
-                    stage in {"initial", "waited"} for left, right, kind, stage in group["pairs"]),
-                "Evaluation contains inconsistent family, pair or history assignments")
-        families["evaluation"].add(family)
-        used.update(keys)
-
-    require(used == rows.keys() and len(set.union(*families.values())) == 192,
-            "Inputs or family splits overlap or are incomplete")
-    return {split: len(keys) for split, keys in families.items()}
+    return panels

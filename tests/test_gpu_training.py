@@ -9,7 +9,7 @@ from unittest.mock import patch
 import torch
 
 from gpu_training.inputs import answer, prompt, token_ids
-from gpu_training.policy import Policy, adapter_params, build_model
+from gpu_training.policy import Policy, adapter_params, base_files, build_model
 from gpu_training.smoke import synthetic_inputs
 from gpu_training.training import batch_step, policy_gradient, probe_gate
 
@@ -37,6 +37,16 @@ class TrainingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_ambiguous_base_checkpoint_is_rejected(self):
+        with TemporaryDirectory() as scratch:
+            path = Path(scratch)
+            (path / "config.json").write_text("{}", encoding="utf-8")
+            (path / "model.safetensors").touch()
+            self.assertEqual(set(base_files(path)), {"config.json", "model.safetensors"})
+            (path / "model.safetensors.index.json").write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Both single-file and sharded"):
+                base_files(path)
 
     def test_two_sample_gradient_normalizes_by_starts(self):
         policy = ScalarPolicy()

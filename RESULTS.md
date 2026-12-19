@@ -24,6 +24,16 @@ Budget 3 points, deadline tick 5, 24 simulated worlds, total weight 42,824.
 
 The immediate strong proposal has separate T and S upper bounds of 16,766 and 16,766. The selected weak-query plan clears both bounds. The event and tick planners return the same frontier.
 
+## Section 3 · Table 1
+
+| History | Prefixes | Shared T (%) | Budget-specific T (%) | Gain (pp) | Positive gain | No common near-optimal action |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Timeout | 400 | 68.59 | 70.08 | 1.49 | 326 | 127 |
+| After one wait | 400 | 65.88 | 66.91 | 1.03 | 131 | 113 |
+| Overall | 800 | 67.23 | 68.49 | 1.26 | 457 | 240 |
+
+Of 917 strict reversals, 437 have disjoint near-optimal sets (207 families, 677 distinct inputs). Joint hits across held-out timing structures were 9 for copying the neighbor, 35 for scoring plans with reference statistics and 437 for scoring with target statistics.
+
 ## Section 4 · Pairing
 
 The 128-family analysis has 636 matched histories and 384 starts. I, X and P tie on S and T at 384/384 starts.
@@ -53,6 +63,39 @@ The 128-family analysis has 636 matched histories and 384 starts. I, X and P tie
 
 Intervals use 20,000 fixed-seed family bootstrap draws with a six-contrast Bonferroni correction. The prespecified S margin is +0.10 percentage points.
 
+## Section 5 · Table 2A
+
+| Pilot arm | Training families | Switch hits | Immediate retries |
+| --- | ---: | ---: | ---: |
+| Ordinary | 152 | 1/12 | 0/48 |
+| Repetition | 96 | 0/12 | 0/48 |
+| Pairing | 96 | 0/12 | 0/48 |
+
+Switch hits use the original pilot. Retry counts use the corrected FP32 reload and exclude 16 idempotent cases.
+
+D30 joint hits were 8/12 for switching, 4/16 for stable groups and 0/37 for shifted service counts. Out-of-time actions on the same fixed inputs fell from 229/498 (D26) to 0/498 (D30).
+
+## Section 5 · Table 2B and Figure 3
+
+| Arm | T (%) | S (%) | Unresolved (%) | Missed-proof paths |
+| --- | ---: | ---: | ---: | ---: |
+| B | 54.385 | 42.214 | 57.786 | 52 |
+| S | 51.986 | 40.774 | 59.226 | 8 |
+| R | 54.014 | 41.033 | 58.967 | 4 |
+
+| Contrast | ΔT (pp) | ΔS (pp) | Δ Unresolved (pp) |
+| --- | ---: | ---: | ---: |
+| R-S | +2.03 [0.11, 3.95] | +0.26 [-3.23, 3.70] | -0.26 [-3.70, 3.23] |
+| R-B | -0.37 [-1.83, 1.08] | -1.18 [-3.81, 1.38] | +1.18 [-1.38, 3.80] |
+
+Intervals use 5,000 paired family resamples at one training seed. Each policy has 96 starts and 2,304 weighted paths. Missed-proof counts are unweighted.
+
+| R−S by budget | ΔT (pp) | ΔS (pp) |
+| --- | ---: | ---: |
+| Low | -0.86 | -2.04 |
+| Middle | -1.82 | -6.61 |
+| High | +8.77 | +9.43 |
+
 ## Section 6 · Table 3
 
 All policies share 96 equally weighted starts and 2,304 weighted paths per policy.
@@ -67,4 +110,4 @@ All policies share 96 equally weighted starts and 2,304 weighted paths per polic
 
 Strong-query interception increases S by +17.150 pp and preserves both expected outcomes at 96/96 starts. The unguarded after-first-action comparison lowers S at 8/96 starts.
 
-Verified 17 package input hashes. All recomputed results matched the included references.
+Verified 21 package input hashes. All recomputed results matched the sealed references.

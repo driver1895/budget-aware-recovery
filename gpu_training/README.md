@@ -8,6 +8,7 @@ This directory packages the archived E56 training objectives and simulator evalu
 | --- | --- |
 | [__main__.py](__main__.py) | Validates inputs, runs the probe, and starts the three-arm comparison after checking the probe receipt. |
 | [inputs.py](inputs.py) | Defines the model's public input and verifies tokenization, the teacher labels, and family assignments. |
+| [probe.py](probe.py) | Recomputes the probe gate and checks its receipt against the input fingerprints and saved batches. |
 | [policy.py](policy.py) | Loads offline weights, applies FP32 LoRA to the frozen BF16 base, samples without masking actions, and recomputes the probability of each generated token. |
 | [training.py](training.py) | Samples two trajectories in the same world per start, measures their rewards, combines gradients, and saves evaluation and adapter outputs locally. |
 | [experiment.py](experiment.py) | Applies the simulation and scoring rules, and aggregates the weighted diagnostic results. |
@@ -30,11 +31,13 @@ The dataset is a JSON object with four fields.
 
 Each public state has `task`, `contract`, `remaining_budget`, `remaining_ticks`, `history`, `original_history` and `retry_history`. Events have `at`, `action` and `observation`. The original count rows contain outcome, resolution tick, visibility lag, count without a receipt and count with a receipt. Retry rows contain duration and count. The policy receives only this public state. The family ID, teacher targets and sampled world stay in the training harness.
 
-`validate` checks 24 worlds per original input, disjoint family panels, regenerated teacher labels and the tokenizer boundaries. It uses the dataset and tokenizer alone. A new dataset defines a new run and cannot establish replication of the archived outcomes.
+`validate` checks 24 distinct worlds per input, the task text, regenerated teacher labels and token boundaries. Within a family the task, contract and service tables must agree. It rejects duplicate public inputs and the reuse of a service table under another family ID, including after row reordering.
+
+Training and probe batches independently cycle through low–middle, low–high and middle–high root pairs. Each batch rehearses four histories from its first family, alternating low and high budgets by batch. The four histories cover PENDING and NOT_EXECUTED, each before and after a retry ACK. The PENDING retry is an off-policy test of whether the ACK alone supports confirmation. Evaluation contains both evidence budgets and all three pairings at each of the two prefix stages. The validator derives pair categories from the teacher's near-optimal sets. Passing these structural checks cannot establish the provenance of a different dataset.
 
 ## Training and outputs
 
-The probe requires positive reward separation in at least two families, a nonzero policy gradient and a limit on the share of pairs won by premature unresolved reports. The saved probe receipt records the starting adapter and the input, source and runtime fingerprints. The comparison checks them before starting B, S and R.
+The probe requires a +1 winner in at least two distinct families, a nonzero policy gradient in at least one batch, and premature unresolved wins on at most half of unequal-reward pairs. The comparison checks the starting adapter and the input, source and runtime fingerprints. It reads all eight step summaries, rechecks their root IDs, derives active pairs and winning families from the rewards, checks the recorded replay errors and gradients, and recomputes the gate. Keep the complete probe directory from the same code revision. These checks rely on the stored gradients and premature-report counts.
 
 - **B** evaluates the initial D30 adapter.
 - **S** performs 32 updates with the shared supervised loss. It samples and checks the same two-rollout setup as R.
@@ -54,10 +57,10 @@ The recorded experiment scored 2,304 paths per arm from 32 synthetic development
 | S | 51.986 | 40.774 |
 | R | 54.014 | 41.033 |
 
-The release checks include validation with the archived inputs, replay of the archived responses, a synthetic CPU smoke run, and six gradient and probe tests. The smoke run covers model loading from a random configuration, rollout, replay, updates, adapter reload and evaluation.
+The [CPU evidence](../data/e56_starts.csv) allows independent aggregation of the 4B outcomes without the private inputs. Local release checks also replayed the archived responses and ran a synthetic CPU smoke test. The smoke run covers model loading from a random configuration, rollout, replay, updates, adapter reload and evaluation. Run all tests with the training dependencies installed.
 
 ~~~bash
-python -m unittest discover -s tests -p 'test_gpu_training.py'
+python -B -X utf8 -m unittest discover -s tests
 ~~~
 
 A compatible CUDA installation also permits `python -m gpu_training smoke --device cuda --out ../air5050-cuda-smoke` for a tiny GPU check. Run the full GPU workflow with the required local inputs to obtain a new 4B training run.
